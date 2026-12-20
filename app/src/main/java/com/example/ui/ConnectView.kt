@@ -16,6 +16,7 @@ import android.widget.TextView
 import com.example.R
 import com.example.hid.DeviceType
 import com.example.hid.HidConnectionState
+import com.example.hid.HidReadiness
 import com.example.hid.PairedHostDevice
 
 class ConnectView(
@@ -25,6 +26,7 @@ class ConnectView(
   private val onCancelConnect: () -> Unit,
   private val onRequestPermission: () -> Unit,
   private val onDismissNotice: () -> Unit,
+  private val onRetryReadiness: () -> Unit,
 ) : LinearLayout(context) {
 
   private val readinessLabel: TextView
@@ -77,9 +79,14 @@ class ConnectView(
       }
     readinessLabel =
       TextView(context).apply {
+        tag = "readiness_status"
         text = context.getString(R.string.readiness_starting)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         setTextColor(colors.onSurfaceVariant)
+        setOnClickListener {
+          if (isClickable) onRetryReadiness()
+        }
+        isClickable = false
       }
     titleCol.addView(appTitle)
     titleCol.addView(readinessLabel)
@@ -259,14 +266,46 @@ class ConnectView(
 
   fun render(
     hasPermission: Boolean,
-    isHidReady: Boolean,
+    readiness: HidReadiness,
+    readinessReason: String?,
     connectionState: HidConnectionState,
     devices: List<PairedHostDevice>,
     notice: String?,
   ) {
-    readinessLabel.text =
-      if (isHidReady) context.getString(R.string.readiness_ready)
-      else context.getString(R.string.readiness_starting)
+    when (readiness) {
+      HidReadiness.READY -> {
+        readinessLabel.text = context.getString(R.string.readiness_ready)
+        readinessLabel.setTextColor(colors.onSurfaceVariant)
+        readinessLabel.background = null
+        readinessLabel.setPadding(0, 0, 0, 0)
+        readinessLabel.minimumHeight = 0
+        readinessLabel.isClickable = false
+      }
+      HidReadiness.STARTING -> {
+        readinessLabel.text = context.getString(R.string.readiness_starting)
+        readinessLabel.setTextColor(colors.onSurfaceVariant)
+        readinessLabel.background = null
+        readinessLabel.setPadding(0, 0, 0, 0)
+        readinessLabel.minimumHeight = 0
+        readinessLabel.isClickable = false
+      }
+      HidReadiness.UNAVAILABLE -> {
+        readinessLabel.text =
+          if (!readinessReason.isNullOrBlank()) {
+            context.getString(R.string.readiness_unavailable_detail, readinessReason)
+          } else {
+            context.getString(R.string.readiness_unavailable)
+          }
+        readinessLabel.setTextColor(colors.onErrorContainer)
+        val pH = dp(context, 12f)
+        val pV = dp(context, 8f)
+        readinessLabel.setPadding(pH, pV, pH, pV)
+        readinessLabel.minimumHeight = dp(context, 48f)
+        readinessLabel.gravity = Gravity.CENTER_VERTICAL
+        readinessLabel.background = roundedShape(context, colors.errorContainer, 10f)
+        readinessLabel.isClickable = true
+      }
+    }
 
     val connecting = connectionState as? HidConnectionState.Connecting
     if (connecting != null) {

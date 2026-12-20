@@ -66,6 +66,7 @@ class MainActivity : Activity(), HidController.Listener {
           noticeMessage = null
           renderState()
         },
+        onRetryReadiness = { hidController.ensureReadiness() },
       )
 
     mouseControlView =
@@ -230,7 +231,8 @@ class MainActivity : Activity(), HidController.Listener {
       connectView.visibility = View.VISIBLE
       connectView.render(
         hasPermission = hidController.hasConnectPermission(),
-        isHidReady = hidController.isHidReady,
+        readiness = hidController.readiness,
+        readinessReason = hidController.readinessReason,
         connectionState = state,
         devices = hidController.pairedDevices,
         notice = noticeMessage,

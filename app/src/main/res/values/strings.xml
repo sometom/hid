@@ -15,6 +15,7 @@
     <string name="readiness_starting">Preparing wireless mouse…</string>
     <string name="readiness_ready">Ready for wireless HID connections</string>
     <string name="readiness_unavailable">Wireless HID profile unavailable</string>
+    <string name="readiness_unavailable_detail">Wireless HID unavailable: %1$s</string>
     <string name="notification_channel_name">Active connection</string>
     <string name="notification_channel_desc">Keeps Bluetooth mouse connection active while screen is locked</string>
     <string name="notification_title">Connected to %1$s</string>

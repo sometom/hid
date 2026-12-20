@@ -43,6 +43,12 @@ sealed interface HidConnectionState {
   data class Connected(val deviceName: String, val address: String) : HidConnectionState
 }
 
+enum class HidReadiness {
+  STARTING,
+  READY,
+  UNAVAILABLE,
+}
+
 sealed interface HidNotice {
   data class TimedOut(val deviceName: String) : HidNotice
 
@@ -88,6 +94,7 @@ class HidController private constructor(private val appContext: Context) {
   private var connectingTarget: BluetoothDevice? = null
   private var queuedDevice: BluetoothDevice? = null
   private var connectTimeoutRunnable: Runnable? = null
+  private var readinessTimeoutRunnable: Runnable? = null
   private var proxyRequested = false
   private var isRegistered = false
   private var userCancelledConnect = false
@@ -105,6 +112,14 @@ class HidController private constructor(private val appContext: Context) {
 
   @Volatile
   var isHidReady: Boolean = false
+    private set
+
+  @Volatile
+  var readiness: HidReadiness = HidReadiness.STARTING
+    private set
+
+  @Volatile
+  var readinessReason: String? = null
     private set
 
   @Volatile
@@ -207,8 +222,15 @@ class HidController private constructor(private val appContext: Context) {
   }
 
   fun ensureReadiness() {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
-    val adapter = bluetoothAdapter ?: return
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+      markReadinessUnavailable("Requires Android 9+")
+      return
+    }
+    val adapter = bluetoothAdapter
+    if (adapter == null) {
+      markReadinessUnavailable("No Bluetooth adapter")
+      return
+    }
     if (!checkBluetoothEnabled() || !hasConnectPermission()) return
 
     val currentProxy = hidDevice
@@ -219,28 +241,39 @@ class HidController private constructor(private val appContext: Context) {
       return
     }
 
-    if (proxyRequested) return
+    if (proxyRequested && readiness != HidReadiness.UNAVAILABLE) return
     proxyRequested = true
+    readiness = HidReadiness.STARTING
+    readinessReason = null
+    scheduleReadinessTimeout("HID profile timeout")
+    notifyStateChanged()
     try {
       val accepted =
         adapter.getProfileProxy(appContext, profileListener, BluetoothProfile.HID_DEVICE)
       if (!accepted) {
         proxyRequested = false
+        markReadinessUnavailable("HID profile unavailable on device")
       }
-    } catch (_: SecurityException) {
+    } catch (e: SecurityException) {
       proxyRequested = false
+      markReadinessUnavailable(e.message ?: "Bluetooth permission denied")
+    } catch (e: Exception) {
+      proxyRequested = false
+      markReadinessUnavailable(e.javaClass.simpleName)
     }
   }
 
   fun pauseReadiness() {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
     clearTimeout()
+    clearReadinessTimeout()
     queuedDevice = null
     connectingTarget = null
     currentButtons = 0
     currentConsumerMask = 0
 
     val proxy = hidDevice
+    hidDevice = null
     if (proxy != null) {
       try {
         if (isRegistered) {
@@ -253,11 +286,12 @@ class HidController private constructor(private val appContext: Context) {
       } catch (_: Exception) {
       }
     }
-    hidDevice = null
     connectedDevice = null
     isRegistered = false
     proxyRequested = false
     isHidReady = false
+    readiness = HidReadiness.STARTING
+    readinessReason = null
     connectionState = HidConnectionState.Disconnected
     HidForegroundService.stop(appContext)
     notifyStateChanged()
@@ -466,6 +500,7 @@ class HidController private constructor(private val appContext: Context) {
 
   private fun handleBluetoothTurnedOff() {
     clearTimeout()
+    clearReadinessTimeout()
     queuedDevice = null
     connectingTarget = null
     connectedDevice = null
@@ -475,6 +510,8 @@ class HidController private constructor(private val appContext: Context) {
     currentButtons = 0
     currentConsumerMask = 0
     isHidReady = false
+    readiness = HidReadiness.STARTING
+    readinessReason = null
     pairedDevices = emptyList()
     connectionState = HidConnectionState.Disconnected
     HidForegroundService.stop(appContext)
@@ -485,6 +522,30 @@ class HidController private constructor(private val appContext: Context) {
   private fun clearTimeout() {
     connectTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
     connectTimeoutRunnable = null
+  }
+
+  private fun scheduleReadinessTimeout(reason: String) {
+    clearReadinessTimeout()
+    val task = Runnable {
+      if (!isRegistered) {
+        markReadinessUnavailable(reason)
+      }
+    }
+    readinessTimeoutRunnable = task
+    mainHandler.postDelayed(task, READINESS_TIMEOUT_MS)
+  }
+
+  private fun clearReadinessTimeout() {
+    readinessTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+    readinessTimeoutRunnable = null
+  }
+
+  private fun markReadinessUnavailable(reason: String) {
+    clearReadinessTimeout()
+    isHidReady = false
+    readiness = HidReadiness.UNAVAILABLE
+    readinessReason = reason
+    notifyStateChanged()
   }
 
   private fun notifyStateChanged() {
@@ -527,6 +588,10 @@ class HidController private constructor(private val appContext: Context) {
 
   private fun registerHidApp(proxy: BluetoothHidDevice) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !hasConnectPermission()) return
+    readiness = HidReadiness.STARTING
+    readinessReason = null
+    scheduleReadinessTimeout("registerApp callback timeout")
+    notifyStateChanged()
     val sdp =
       BluetoothHidDeviceAppSdpSettings(
         "SimpleHID",
@@ -536,8 +601,14 @@ class HidController private constructor(private val appContext: Context) {
         HidDescriptors.COMPOSITE_DESCRIPTOR,
       )
     try {
-      proxy.registerApp(sdp, null, null, hidExecutor, hidCallback)
-    } catch (_: SecurityException) {
+      val accepted = proxy.registerApp(sdp, null, null, hidExecutor, hidCallback)
+      if (!accepted) {
+        markReadinessUnavailable("registerApp rejected — another HID app may be active")
+      }
+    } catch (e: SecurityException) {
+      markReadinessUnavailable(e.message ?: "Bluetooth permission denied")
+    } catch (e: Exception) {
+      markReadinessUnavailable(e.javaClass.simpleName)
     }
   }
 
@@ -546,7 +617,11 @@ class HidController private constructor(private val appContext: Context) {
       override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
         if (profile != BluetoothProfile.HID_DEVICE) return
-        val hidProxy = proxy as? BluetoothHidDevice ?: return
+        val hidProxy = proxy as? BluetoothHidDevice
+        if (hidProxy == null) {
+          markReadinessUnavailable("HID proxy cast failed")
+          return
+        }
         hidDevice = hidProxy
         registerHidApp(hidProxy)
       }
@@ -554,11 +629,14 @@ class HidController private constructor(private val appContext: Context) {
       override fun onServiceDisconnected(profile: Int) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
         if (profile != BluetoothProfile.HID_DEVICE) return
+        clearReadinessTimeout()
         hidDevice = null
         connectedDevice = null
         isRegistered = false
         proxyRequested = false
         isHidReady = false
+        readiness = HidReadiness.UNAVAILABLE
+        readinessReason = "HID service disconnected"
         connectionState = HidConnectionState.Disconnected
         HidForegroundService.stop(appContext)
         notifyStateChanged()
@@ -573,9 +651,13 @@ class HidController private constructor(private val appContext: Context) {
     object : BluetoothHidDevice.Callback() {
       override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
         mainHandler.post {
+          if (hidDevice == null) return@post
           isRegistered = registered
           isHidReady = registered
           if (registered) {
+            clearReadinessTimeout()
+            readiness = HidReadiness.READY
+            readinessReason = null
             val pending = queuedDevice
             queuedDevice = null
             if (pending != null) {
@@ -594,6 +676,7 @@ class HidController private constructor(private val appContext: Context) {
               }
             }
           } else {
+            markReadinessUnavailable("HID app unregistered")
             onHostDisconnected(pluggedDevice)
           }
           notifyStateChanged()
@@ -681,6 +764,7 @@ class HidController private constructor(private val appContext: Context) {
     private const val PREFS_NAME = "simple_hid_prefs"
     private const val KEY_LAST_USED_ADDRESS = "last_used_address"
     private const val CONNECT_TIMEOUT_MS = 12_000L
+    private const val READINESS_TIMEOUT_MS = 6_000L
     private const val CLICK_HOLD_MS = 28L
     private const val MEDIA_HOLD_MS = 45L
 
