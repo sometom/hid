@@ -380,7 +380,7 @@ class MouseControlView(
     private val cornerRadiusPx = dpF(context, 24f)
     private val idleStrokePx = dpF(context, 1f)
     private val dragStrokePx = dpF(context, 2.5f)
-    private val touchSlopPx = dpF(context, 8f)
+    private val touchSlopPx = dpF(context, 6f)
     private val flashRadiusPx = dpF(context, 54f)
     private val density = context.resources.displayMetrics.density
 
@@ -422,6 +422,9 @@ class MouseControlView(
     private var lastX = 0f
     private var lastY = 0f
     private var movedBeyondSlop = false
+    private var needReanchor = false
+    private var lastEventTime = 0L
+    private var smoothedAccel = 1f
     private var accumDx = 0f
     private var accumDy = 0f
 
@@ -429,17 +432,25 @@ class MouseControlView(
       object : Runnable {
         override fun run() {
           flushAccumulatedDelta()
-          handler.postDelayed(this, 16L)
+          handler.postDelayed(this, 12L)
         }
       }
 
     private val longPressTask = Runnable {
       if (!movedBeyondSlop && activePointerId != MotionEvent.INVALID_POINTER_ID) {
         isDragging = true
+        needReanchor = true
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         onSetLeftDrag(true)
         invalidate()
       }
+    }
+
+    override fun onDetachedFromWindow() {
+      handler.removeCallbacks(flushTask)
+      handler.removeCallbacks(longPressTask)
+      flashAnimator?.cancel()
+      super.onDetachedFromWindow()
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -493,14 +504,17 @@ class MouseControlView(
           downY = event.y
           lastX = downX
           lastY = downY
+          lastEventTime = event.eventTime
           movedBeyondSlop = false
+          needReanchor = false
           isDragging = false
+          smoothedAccel = 1f
           accumDx = 0f
           accumDy = 0f
 
           handler.removeCallbacks(flushTask)
           handler.removeCallbacks(longPressTask)
-          handler.postDelayed(flushTask, 16L)
+          handler.postDelayed(flushTask, 12L)
           handler.postDelayed(longPressTask, 360L)
           return true
         }
@@ -511,27 +525,50 @@ class MouseControlView(
 
           val cx = event.getX(index)
           val cy = event.getY(index)
-          val rawDx = cx - lastX
-          val rawDy = cy - lastY
-          lastX = cx
-          lastY = cy
 
-          if (!movedBeyondSlop) {
+          if (needReanchor) {
+            needReanchor = false
+            lastX = cx
+            lastY = cy
+            lastEventTime = event.eventTime
+            smoothedAccel = 1f
+            return true
+          }
+
+          if (!movedBeyondSlop && !isDragging) {
             if (hypot(cx - downX, cy - downY) > touchSlopPx) {
               movedBeyondSlop = true
               handler.removeCallbacks(longPressTask)
+              // Re-anchor so the distance used to break touch slop doesn't jump the cursor
+              lastX = cx
+              lastY = cy
+              lastEventTime = event.eventTime
+              smoothedAccel = 1f
             }
+            return true
           }
 
-          if (movedBeyondSlop || isDragging) {
-            val dpX = rawDx / density
-            val dpY = rawDy / density
-            val distDp = hypot(dpX, dpY)
-            val accel = (1.0f + distDp * 0.045f).coerceAtMost(2.6f)
-            val gain = 1.55f * accel
-            accumDx += dpX * gain
-            accumDy += dpY * gain
-          }
+          val rawDx = cx - lastX
+          val rawDy = cy - lastY
+          val dtMs = (event.eventTime - lastEventTime).coerceIn(4L, 50L).toFloat()
+          lastX = cx
+          lastY = cy
+          lastEventTime = event.eventTime
+
+          val dpX = rawDx / density
+          val dpY = rawDy / density
+          val distDp = hypot(dpX, dpY)
+          // Drop obvious single-frame outlier spikes from touch coalescing/palm settle
+          if (distDp > 80f) return true
+
+          // Velocity-based acceleration stays consistent regardless of event batching rate
+          val speedDpPerSec = (distDp / dtMs) * 1000f
+          val targetAccel =
+            (1.0f + (speedDpPerSec - 120f).coerceAtLeast(0f) * 0.0012f).coerceAtMost(2.0f)
+          smoothedAccel += (targetAccel - smoothedAccel) * 0.25f
+          val gain = 1.25f * smoothedAccel
+          accumDx += dpX * gain
+          accumDy += dpY * gain
           return true
         }
 
