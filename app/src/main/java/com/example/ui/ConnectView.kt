@@ -13,6 +13,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
+import com.example.BuildConfig
 import com.example.R
 import com.example.hid.DeviceType
 import com.example.hid.HidConnectionState
@@ -70,13 +71,40 @@ class ConnectView(
         layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
       }
 
+    val titleRow =
+      LinearLayout(context).apply {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+      }
+
     val appTitle =
       TextView(context).apply {
         text = context.getString(R.string.app_name)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         setTextColor(colors.onSurface)
+        layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
       }
+
+    val versionText =
+      BuildConfig.VERSION_NAME.let { raw ->
+        if (raw.firstOrNull()?.isDigit() == true) "v$raw" else raw
+      }
+    val versionLabel =
+      TextView(context).apply {
+        tag = "app_version_label"
+        text = versionText
+        contentDescription = context.getString(R.string.cd_app_version, versionText)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        setTextColor(colors.onSurfaceVariant)
+        maxLines = 1
+        setPadding(dp(context, 8f), 0, 0, 0)
+      }
+
+    titleRow.addView(appTitle)
+    titleRow.addView(versionLabel)
+
     readinessLabel =
       TextView(context).apply {
         tag = "readiness_status"
@@ -88,7 +116,7 @@ class ConnectView(
         }
         isClickable = false
       }
-    titleCol.addView(appTitle)
+    titleCol.addView(titleRow)
     titleCol.addView(readinessLabel)
     addView(titleCol)
 
