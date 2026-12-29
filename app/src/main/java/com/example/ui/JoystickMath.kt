@@ -19,7 +19,7 @@ internal data class JoystickOutput(
 internal object JoystickMath {
   const val DEFAULT_DEADZONE_FRACTION = 0.10f
   const val DEFAULT_RESPONSE_EXPONENT = 1.8f
-  const val DEFAULT_MAX_SPEED_COUNTS_PER_SEC = 1050f
+  const val DEFAULT_MAX_SPEED_COUNTS_PER_SEC = 520f
 
   fun compute(
     rawDx: Float,

@@ -128,8 +128,9 @@ class HidLogicTest {
     assertTrue(gentle.velocityX > 0f)
     assertTrue(medium.velocityX > gentle.velocityX)
     assertEquals(100f, hypot(fullDiag.knobOffsetX, fullDiag.knobOffsetY), 0.01f)
+    assertEquals(520f, JoystickMath.DEFAULT_MAX_SPEED_COUNTS_PER_SEC, 0.01f)
     assertEquals(
-      JoystickMath.DEFAULT_MAX_SPEED_COUNTS_PER_SEC,
+      520f,
       hypot(fullDiag.velocityX, fullDiag.velocityY),
       0.1f,
     )

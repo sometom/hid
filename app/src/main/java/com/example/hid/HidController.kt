@@ -101,7 +101,6 @@ class HidController private constructor(private val appContext: Context) {
 
   @Volatile private var currentButtons = 0
   @Volatile private var currentConsumerMask = 0
-  @Volatile private var currentKeyboardModifiers = 0
 
   @Volatile
   var connectionState: HidConnectionState = HidConnectionState.Disconnected
@@ -272,7 +271,6 @@ class HidController private constructor(private val appContext: Context) {
     connectingTarget = null
     currentButtons = 0
     currentConsumerMask = 0
-    currentKeyboardModifiers = 0
 
     val proxy = hidDevice
     hidDevice = null
@@ -429,13 +427,18 @@ class HidController private constructor(private val appContext: Context) {
     }
   }
 
-  fun setCtrlHeld(down: Boolean) {
-    val updated =
-      if (down) currentKeyboardModifiers or HidDescriptors.MOD_LEFT_CTRL
-      else currentKeyboardModifiers and HidDescriptors.MOD_LEFT_CTRL.inv()
-    if (updated != currentKeyboardModifiers) {
-      currentKeyboardModifiers = updated
-      sendKeyboardReport(updated, 0)
+  fun sendCtrlScroll(wheelV: Int) {
+    if (wheelV == 0 || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+    if (connectedDevice == null || hidDevice == null || !hasConnectPermission()) return
+    hidExecutor.execute {
+      try {
+        sendKeyboardReport(HidDescriptors.MOD_LEFT_CTRL, 0)
+        sleepQuietly(CTRL_SCROLL_SETTLE_MS)
+        sendMouseReport(buttons = currentButtons, dx = 0, dy = 0, wheelV = wheelV, wheelH = 0)
+        sleepQuietly(CTRL_SCROLL_SETTLE_MS)
+      } finally {
+        sendKeyboardReport(0, 0)
+      }
     }
   }
 
@@ -450,20 +453,14 @@ class HidController private constructor(private val appContext: Context) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
     if (connectedDevice == null || hidDevice == null || !hasConnectPermission()) return
     hidExecutor.execute {
-      val heldMods = currentKeyboardModifiers
-      val downMods = if (shift) heldMods or HidDescriptors.MOD_LEFT_SHIFT else heldMods
-      sendKeyboardReport(downMods, usageId)
+      val downMods = if (shift) HidDescriptors.MOD_LEFT_SHIFT else 0
       try {
-        Thread.sleep(KEY_HOLD_MS)
-      } catch (_: InterruptedException) {
-        Thread.currentThread().interrupt()
+        sendKeyboardReport(downMods, usageId)
+        sleepQuietly(KEY_HOLD_MS)
+      } finally {
+        sendKeyboardReport(0, 0)
       }
-      sendKeyboardReport(currentKeyboardModifiers, 0)
-      try {
-        Thread.sleep(KEY_GAP_MS)
-      } catch (_: InterruptedException) {
-        Thread.currentThread().interrupt()
-      }
+      sleepQuietly(KEY_GAP_MS)
     }
   }
 
@@ -476,9 +473,14 @@ class HidController private constructor(private val appContext: Context) {
       currentConsumerMask = 0
       sendConsumerMask(0)
     }
-    if (currentKeyboardModifiers != 0) {
-      currentKeyboardModifiers = 0
-      sendKeyboardReport(0, 0)
+    sendKeyboardReport(0, 0)
+  }
+
+  private fun sleepQuietly(ms: Long) {
+    try {
+      Thread.sleep(ms)
+    } catch (_: InterruptedException) {
+      Thread.currentThread().interrupt()
     }
   }
 
@@ -565,7 +567,6 @@ class HidController private constructor(private val appContext: Context) {
     proxyRequested = false
     currentButtons = 0
     currentConsumerMask = 0
-    currentKeyboardModifiers = 0
     isHidReady = false
     readiness = HidReadiness.STARTING
     readinessReason = null
@@ -785,7 +786,6 @@ class HidController private constructor(private val appContext: Context) {
     connectedDevice = device
     currentButtons = 0
     currentConsumerMask = 0
-    currentKeyboardModifiers = 0
 
     val name = safeDeviceName(device)
     prefs.edit().putString(KEY_LAST_USED_ADDRESS, device.address).apply()
@@ -809,7 +809,6 @@ class HidController private constructor(private val appContext: Context) {
     connectingTarget = null
     currentButtons = 0
     currentConsumerMask = 0
-    currentKeyboardModifiers = 0
     connectionState = HidConnectionState.Disconnected
     HidForegroundService.stop(appContext)
     notifyStateChanged()
@@ -829,6 +828,7 @@ class HidController private constructor(private val appContext: Context) {
     private const val MEDIA_HOLD_MS = 45L
     private const val KEY_HOLD_MS = 10L
     private const val KEY_GAP_MS = 6L
+    private const val CTRL_SCROLL_SETTLE_MS = 25L
 
     @Volatile private var instance: HidController? = null
 

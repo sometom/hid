@@ -2,17 +2,20 @@ package com.example.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
@@ -31,7 +34,7 @@ class MouseControlView(
   private val onSetRightButton: (down: Boolean) -> Unit,
   private val onRightClick: () -> Unit,
   private val onPlayPause: () -> Unit,
-  private val onSetCtrlHeld: (down: Boolean) -> Unit,
+  private val onCtrlScroll: (wheelV: Int) -> Unit,
   onSendText: (String) -> Unit,
   onSendKeyTap: (usageId: Int, shift: Boolean) -> Unit,
 ) : LinearLayout(context) {
@@ -44,11 +47,31 @@ class MouseControlView(
   private var keyboardIdleBg: GradientDrawable? = null
   private var keyboardActiveBg: GradientDrawable? = null
   private var keyboardOpen = false
+  private var keyboardOpenedAtMs = 0L
+  private var wasImeVisibleByLayout = false
+  private val imeThresholdPx = dp(context, 150f)
+  private val visibleFrameRect = Rect()
   private var ctrlButtonBg: FrameLayout? = null
   private var ctrlButtonText: TextView? = null
   private var ctrlIdleBg: GradientDrawable? = null
   private var ctrlActiveBg: GradientDrawable? = null
-  private var ctrlHeld = false
+  private var ctrlArmed = false
+
+  private val globalLayoutListener =
+    ViewTreeObserver.OnGlobalLayoutListener {
+      val root = rootView ?: return@OnGlobalLayoutListener
+      root.getWindowVisibleDisplayFrame(visibleFrameRect)
+      val keypadHeight = root.height - visibleFrameRect.bottom
+      val imeVisible = keypadHeight > imeThresholdPx
+      if (imeVisible) {
+        wasImeVisibleByLayout = true
+        setKeyboardOpenVisual(true)
+      } else if (wasImeVisibleByLayout) {
+        wasImeVisibleByLayout = false
+        keyboardInputView.clearFocus()
+        setKeyboardOpenVisual(false)
+      }
+    }
 
   init {
     orientation = VERTICAL
@@ -69,7 +92,13 @@ class MouseControlView(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
           val sysBottom = insets.getInsets(WindowInsets.Type.systemBars()).bottom
           val imeBottom = insets.getInsets(WindowInsets.Type.ime()).bottom
-          setKeyboardOpenVisual(insets.isVisible(WindowInsets.Type.ime()))
+          val imeVisible = insets.isVisible(WindowInsets.Type.ime())
+          if (imeVisible) {
+            setKeyboardOpenVisual(true)
+          } else if (keyboardOpen && SystemClock.uptimeMillis() - keyboardOpenedAtMs > 250L) {
+            keyboardInputView.clearFocus()
+            setKeyboardOpenVisual(false)
+          }
           maxOf(sysBottom, imeBottom)
         } else {
           @Suppress("DEPRECATION") insets.systemWindowInsetBottom
@@ -131,7 +160,12 @@ class MouseControlView(
 
     // Minimal invisible IME bridge for direct phone-keyboard typing over Bluetooth HID
     keyboardInputView =
-      HidKeyboardInputView(context, onSendText, onSendKeyTap).apply {
+      HidKeyboardInputView(
+        context = context,
+        onSendText = onSendText,
+        onSendKeyTap = onSendKeyTap,
+        onKeyboardDismissed = { hideSoftKeyboard() },
+      ).apply {
         layoutParams = LayoutParams(1, 1)
         alpha = 0f
       }
@@ -143,15 +177,22 @@ class MouseControlView(
   }
 
   fun resetTransientControls() {
-    if (ctrlHeld) {
-      ctrlHeld = false
-      onSetCtrlHeld(false)
+    if (ctrlArmed) {
+      ctrlArmed = false
       updateCtrlVisual(false)
     }
     hideSoftKeyboard()
   }
 
+  override fun onAttachedToWindow() {
+    super.onAttachedToWindow()
+    viewTreeObserver.addOnGlobalLayoutListener(globalLayoutListener)
+  }
+
   override fun onDetachedFromWindow() {
+    if (viewTreeObserver.isAlive) {
+      viewTreeObserver.removeOnGlobalLayoutListener(globalLayoutListener)
+    }
     resetTransientControls()
     super.onDetachedFromWindow()
   }
@@ -160,6 +201,7 @@ class MouseControlView(
     if (keyboardOpen) {
       hideSoftKeyboard()
     } else {
+      keyboardOpenedAtMs = SystemClock.uptimeMillis()
       keyboardInputView.requestFocus()
       val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
       imm?.showSoftInput(keyboardInputView, InputMethodManager.SHOW_IMPLICIT)
@@ -168,6 +210,7 @@ class MouseControlView(
   }
 
   private fun hideSoftKeyboard() {
+    wasImeVisibleByLayout = false
     val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
     imm?.hideSoftInputFromWindow(keyboardInputView.windowToken, 0)
     keyboardInputView.clearFocus()
@@ -344,7 +387,6 @@ class MouseControlView(
     return container
   }
 
-  @SuppressLint("ClickableViewAccessibility")
   private fun createCtrlButton(): View {
     val circleSize = dp(context, 52f)
     val idleBg =
@@ -376,31 +418,15 @@ class MouseControlView(
         contentDescription = context.getString(R.string.cd_ctrl_modifier)
         layoutParams = FrameLayout.LayoutParams(circleSize, circleSize, Gravity.CENTER)
         background = idleBg
+        isClickable = true
+        isFocusable = true
         addView(label)
-      }
-
-    container.setOnTouchListener { v, event ->
-      when (event.actionMasked) {
-        MotionEvent.ACTION_DOWN -> {
-          if (!ctrlHeld) {
-            ctrlHeld = true
-            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-            updateCtrlVisual(true)
-            onSetCtrlHeld(true)
-          }
-          true
+        setOnClickListener {
+          ctrlArmed = !ctrlArmed
+          it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+          updateCtrlVisual(ctrlArmed)
         }
-        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-          if (ctrlHeld) {
-            ctrlHeld = false
-            updateCtrlVisual(false)
-            onSetCtrlHeld(false)
-          }
-          true
-        }
-        else -> true
       }
-    }
 
     ctrlButtonBg = container
     ctrlButtonText = label
@@ -435,12 +461,22 @@ class MouseControlView(
       }
     container.addView(iconView)
 
+    val emitScrollTick = {
+      if (wheelV != 0 && wheelH == 0 && ctrlArmed) {
+        onCtrlScroll(wheelV)
+        90L
+      } else {
+        onScroll(wheelV, wheelH)
+        65L
+      }
+    }
+
     val handler = Handler(Looper.getMainLooper())
     val repeatTask =
       object : Runnable {
         override fun run() {
-          onScroll(wheelV, wheelH)
-          handler.postDelayed(this, 65L)
+          val nextDelay = emitScrollTick()
+          handler.postDelayed(this, nextDelay)
         }
       }
 
@@ -452,7 +488,7 @@ class MouseControlView(
             IconDrawables.create(iconKind, themeColors.onPrimaryContainer, iconSz)
           )
           v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-          onScroll(wheelV, wheelH)
+          emitScrollTick()
           handler.removeCallbacks(repeatTask)
           handler.postDelayed(repeatTask, 300L)
           true

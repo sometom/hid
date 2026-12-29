@@ -18,6 +18,7 @@ class HidKeyboardInputView(
   context: Context,
   private val onSendText: (String) -> Unit,
   private val onSendKeyTap: (usageId: Int, shift: Boolean) -> Unit,
+  private val onKeyboardDismissed: () -> Unit,
 ) : View(context) {
 
   init {
@@ -27,6 +28,13 @@ class HidKeyboardInputView(
   }
 
   override fun onCheckIsTextEditor(): Boolean = true
+
+  override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean {
+    if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
+      onKeyboardDismissed()
+    }
+    return super.onKeyPreIme(keyCode, event)
+  }
 
   override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
     outAttrs.inputType =
