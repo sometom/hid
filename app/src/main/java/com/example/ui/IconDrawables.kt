@@ -23,6 +23,7 @@ object IconDrawables {
     ARROW_LEFT,
     ARROW_RIGHT,
     RIGHT_CLICK,
+    KEYBOARD,
   }
 
   fun create(kind: Kind, color: Int, sizePx: Int): Drawable =
@@ -76,6 +77,7 @@ object IconDrawables {
         Kind.ARROW_DOWN -> drawArrow(canvas, 180f)
         Kind.ARROW_LEFT -> drawArrow(canvas, 270f)
         Kind.RIGHT_CLICK -> drawRightClick(canvas)
+        Kind.KEYBOARD -> drawKeyboard(canvas)
       }
       canvas.restore()
     }
@@ -136,6 +138,24 @@ object IconDrawables {
       rect.set(12.2f, 3.2f, 17.8f, 10f)
       path.addRoundRect(rect, floatArrayOf(0f, 0f, 5.5f, 5.5f, 0f, 0f, 0f, 0f), Path.Direction.CW)
       canvas.drawPath(path, fillPaint)
+    }
+
+    private fun drawKeyboard(canvas: Canvas) {
+      strokePaint.strokeWidth = 1.8f
+      rect.set(2.5f, 5.5f, 21.5f, 18.5f)
+      canvas.drawRoundRect(rect, 2f, 2f, strokePaint)
+      // Top and middle key dots
+      val topY = 9.2f
+      val midY = 12.2f
+      for (x in floatArrayOf(6.2f, 9.2f, 12f, 14.8f, 17.8f)) {
+        canvas.drawCircle(x, topY, 0.85f, fillPaint)
+      }
+      for (x in floatArrayOf(7.2f, 10.4f, 13.6f, 16.8f)) {
+        canvas.drawCircle(x, midY, 0.85f, fillPaint)
+      }
+      // Spacebar
+      strokePaint.strokeWidth = 1.6f
+      canvas.drawLine(8f, 15.6f, 16f, 15.6f, strokePaint)
     }
 
     override fun setAlpha(alpha: Int) {

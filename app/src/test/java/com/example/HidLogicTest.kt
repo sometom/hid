@@ -2,13 +2,18 @@ package com.example
 
 import com.example.hid.DeviceType
 import com.example.hid.HidDescriptors
+import com.example.hid.HidKeyStroke
+import com.example.hid.HidKeymap
 import com.example.hid.PairedHostDevice
 import com.example.hid.sortPairedDevices
+import com.example.ui.JoystickMath
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.hypot
 
 class HidLogicTest {
 
@@ -45,6 +50,47 @@ class HidLogicTest {
   }
 
   @Test
+  fun `keyboard report encodes modifiers and keycode in 8-byte boot layout`() {
+    assertArrayEquals(
+      byteArrayOf(0, 0, 0, 0, 0, 0, 0, 0),
+      HidDescriptors.emptyKeyboardReport(),
+    )
+    assertArrayEquals(
+      byteArrayOf(HidDescriptors.MOD_LEFT_CTRL.toByte(), 0, 0, 0, 0, 0, 0, 0),
+      HidDescriptors.keyboardReport(HidDescriptors.MOD_LEFT_CTRL),
+    )
+    assertArrayEquals(
+      byteArrayOf(
+        (HidDescriptors.MOD_LEFT_CTRL or HidDescriptors.MOD_LEFT_SHIFT).toByte(),
+        0,
+        0x06.toByte(),
+        0,
+        0,
+        0,
+        0,
+        0,
+      ),
+      HidDescriptors.keyboardReport(
+        modifiers = HidDescriptors.MOD_LEFT_CTRL or HidDescriptors.MOD_LEFT_SHIFT,
+        keycode = 0x06,
+      ),
+    )
+  }
+
+  @Test
+  fun `keymap maps letters digits symbols enter backspace and space`() {
+    assertEquals(HidKeyStroke(0x04, shift = false), HidKeymap.lookup('a'))
+    assertEquals(HidKeyStroke(0x1D, shift = true), HidKeymap.lookup('Z'))
+    assertEquals(HidKeyStroke(0x1E, shift = false), HidKeymap.lookup('1'))
+    assertEquals(HidKeyStroke(0x27, shift = false), HidKeymap.lookup('0'))
+    assertEquals(HidKeyStroke(0x1E, shift = true), HidKeymap.lookup('!'))
+    assertEquals(HidKeyStroke(HidDescriptors.KEY_ENTER, shift = false), HidKeymap.lookup('\n'))
+    assertEquals(HidKeyStroke(HidDescriptors.KEY_BACKSPACE, shift = false), HidKeymap.lookup('\b'))
+    assertEquals(HidKeyStroke(HidDescriptors.KEY_SPACE, shift = false), HidKeymap.lookup(' '))
+    assertNull(HidKeymap.lookup('€'))
+  }
+
+  @Test
   fun `sortPairedDevices places last used first and sorts rest alphabetically`() {
     val devices =
       listOf(
@@ -61,5 +107,38 @@ class HidLogicTest {
     assertFalse(sorted[1].isLastUsed)
     assertEquals("Work PC", sorted[2].name)
     assertFalse(sorted[2].isLastUsed)
+  }
+
+  @Test
+  fun `joystick returns zero velocity inside deadzone`() {
+    val out = JoystickMath.compute(rawDx = 6f, rawDy = 6f, maxRadius = 100f)
+    assertFalse(out.pastDeadzone)
+    assertEquals(0f, out.velocityX, 0.0001f)
+    assertEquals(0f, out.velocityY, 0.0001f)
+    assertEquals(0f, out.normalizedRadius, 0.0001f)
+  }
+
+  @Test
+  fun `joystick clamps diagonals and ramps velocity monotonically`() {
+    val gentle = JoystickMath.compute(rawDx = 35f, rawDy = 0f, maxRadius = 100f)
+    val medium = JoystickMath.compute(rawDx = 65f, rawDy = 0f, maxRadius = 100f)
+    val fullDiag = JoystickMath.compute(rawDx = 150f, rawDy = 150f, maxRadius = 100f)
+
+    assertTrue(gentle.pastDeadzone)
+    assertTrue(gentle.velocityX > 0f)
+    assertTrue(medium.velocityX > gentle.velocityX)
+    assertEquals(100f, hypot(fullDiag.knobOffsetX, fullDiag.knobOffsetY), 0.01f)
+    assertEquals(
+      JoystickMath.DEFAULT_MAX_SPEED_COUNTS_PER_SEC,
+      hypot(fullDiag.velocityX, fullDiag.velocityY),
+      0.1f,
+    )
+  }
+
+  @Test
+  fun `joystick clamps floating anchor inside surface bounds`() {
+    assertEquals(64f, JoystickMath.clampAnchor(touchCoord = 10f, minMargin = 64f, surfaceSize = 400f), 0.01f)
+    assertEquals(336f, JoystickMath.clampAnchor(touchCoord = 395f, minMargin = 64f, surfaceSize = 400f), 0.01f)
+    assertEquals(200f, JoystickMath.clampAnchor(touchCoord = 200f, minMargin = 64f, surfaceSize = 400f), 0.01f)
   }
 }

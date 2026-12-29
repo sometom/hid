@@ -1,14 +1,10 @@
 package com.example.ui
 
-import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.text.TextUtils
@@ -17,12 +13,13 @@ import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsets
+import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.example.R
-import kotlin.math.hypot
 
 class MouseControlView(
   context: Context,
@@ -34,10 +31,24 @@ class MouseControlView(
   private val onSetRightButton: (down: Boolean) -> Unit,
   private val onRightClick: () -> Unit,
   private val onPlayPause: () -> Unit,
+  private val onSetCtrlHeld: (down: Boolean) -> Unit,
+  onSendText: (String) -> Unit,
+  onSendKeyTap: (usageId: Int, shift: Boolean) -> Unit,
 ) : LinearLayout(context) {
 
   private val deviceNameView: TextView
-  private val trackpadView: TrackpadView
+  private val joystickView: VirtualJoystickView
+  private val keyboardInputView: HidKeyboardInputView
+  private var keyboardButtonBg: FrameLayout? = null
+  private var keyboardButtonIcon: ImageView? = null
+  private var keyboardIdleBg: GradientDrawable? = null
+  private var keyboardActiveBg: GradientDrawable? = null
+  private var keyboardOpen = false
+  private var ctrlButtonBg: FrameLayout? = null
+  private var ctrlButtonText: TextView? = null
+  private var ctrlIdleBg: GradientDrawable? = null
+  private var ctrlActiveBg: GradientDrawable? = null
+  private var ctrlHeld = false
 
   init {
     orientation = VERTICAL
@@ -49,14 +60,17 @@ class MouseControlView(
 
     setOnApplyWindowInsetsListener { v, insets ->
       val top =
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-          insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout()).top
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+          insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()).top
         } else {
           @Suppress("DEPRECATION") insets.systemWindowInsetTop
         }
       val bottom =
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-          insets.getInsets(android.view.WindowInsets.Type.systemBars()).bottom
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+          val sysBottom = insets.getInsets(WindowInsets.Type.systemBars()).bottom
+          val imeBottom = insets.getInsets(WindowInsets.Type.ime()).bottom
+          setKeyboardOpenVisual(insets.isVisible(WindowInsets.Type.ime()))
+          maxOf(sysBottom, imeBottom)
         } else {
           @Suppress("DEPRECATION") insets.systemWindowInsetBottom
         }
@@ -100,24 +114,80 @@ class MouseControlView(
     statusBar.addView(deviceNameView)
     addView(statusBar)
 
-    // Upper half: clean, text-free trackpad area
-    trackpadView =
-      TrackpadView(context, themeColors, onMouseMove, onSetLeftDrag, onLeftClick).apply {
-        tag = "trackpad_surface"
+    // Upper half: clean, text-free floating virtual thumbstick area
+    joystickView =
+      VirtualJoystickView(context, themeColors, onMouseMove, onSetLeftDrag, onLeftClick).apply {
+        tag = "joystick_surface"
         layoutParams =
           LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply {
             topMargin = dp(context, 6f)
             bottomMargin = dp(context, 14f)
           }
       }
-    addView(trackpadView)
+    addView(joystickView)
 
-    // Lower half: compact 5-button thumb pad
+    // Lower half: compact 3x3 thumb pad (5 primary buttons + Keyboard & Ctrl corners)
     addView(buildThumbPad())
+
+    // Minimal invisible IME bridge for direct phone-keyboard typing over Bluetooth HID
+    keyboardInputView =
+      HidKeyboardInputView(context, onSendText, onSendKeyTap).apply {
+        layoutParams = LayoutParams(1, 1)
+        alpha = 0f
+      }
+    addView(keyboardInputView)
   }
 
   fun setDeviceName(name: String) {
     deviceNameView.text = name
+  }
+
+  fun resetTransientControls() {
+    if (ctrlHeld) {
+      ctrlHeld = false
+      onSetCtrlHeld(false)
+      updateCtrlVisual(false)
+    }
+    hideSoftKeyboard()
+  }
+
+  override fun onDetachedFromWindow() {
+    resetTransientControls()
+    super.onDetachedFromWindow()
+  }
+
+  private fun toggleSoftKeyboard() {
+    if (keyboardOpen) {
+      hideSoftKeyboard()
+    } else {
+      keyboardInputView.requestFocus()
+      val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+      imm?.showSoftInput(keyboardInputView, InputMethodManager.SHOW_IMPLICIT)
+      setKeyboardOpenVisual(true)
+    }
+  }
+
+  private fun hideSoftKeyboard() {
+    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+    imm?.hideSoftInputFromWindow(keyboardInputView.windowToken, 0)
+    keyboardInputView.clearFocus()
+    setKeyboardOpenVisual(false)
+  }
+
+  private fun setKeyboardOpenVisual(open: Boolean) {
+    if (keyboardOpen == open && keyboardButtonBg?.background != null) return
+    keyboardOpen = open
+    keyboardButtonBg?.background = if (open) keyboardActiveBg else keyboardIdleBg
+    val iconSz = dp(context, 22f)
+    val iconColor = if (open) themeColors.onPrimary else themeColors.onSurfaceVariant
+    keyboardButtonIcon?.setImageDrawable(
+      IconDrawables.create(IconDrawables.Kind.KEYBOARD, iconColor, iconSz)
+    )
+  }
+
+  private fun updateCtrlVisual(active: Boolean) {
+    ctrlButtonBg?.background = if (active) ctrlActiveBg else ctrlIdleBg
+    ctrlButtonText?.setTextColor(if (active) themeColors.onPrimary else themeColors.onSurfaceVariant)
   }
 
   private fun buildThumbPad(): LinearLayout {
@@ -190,8 +260,21 @@ class MouseControlView(
     )
     pad.addView(middleRow)
 
-    // Bottom: Scroll Down
-    pad.addView(
+    // Bottom row: 52dp Keyboard circle (lower-left), Scroll Down, 52dp Ctrl circle (lower-right)
+    val bottomRow =
+      LinearLayout(context).apply {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
+      }
+
+    bottomRow.addView(
+      createCornerSlot(btnSize, createKeyboardButton()).apply {
+        layoutParams = LayoutParams(btnSize, btnSize).apply { marginEnd = gap }
+      }
+    )
+
+    bottomRow.addView(
       createScrollButton(
         IconDrawables.Kind.ARROW_DOWN,
         context.getString(R.string.cd_scroll_down),
@@ -199,10 +282,129 @@ class MouseControlView(
         btnSize,
         wheelV = -1,
         wheelH = 0,
-      )
+      ).apply {
+        layoutParams = LayoutParams(btnSize, btnSize).apply { marginEnd = gap }
+      }
     )
 
+    bottomRow.addView(
+      createCornerSlot(btnSize, createCtrlButton())
+    )
+    pad.addView(bottomRow)
+
     return pad
+  }
+
+  private fun createCornerSlot(slotSizePx: Int, child: View): FrameLayout =
+    FrameLayout(context).apply {
+      layoutParams = LayoutParams(slotSizePx, slotSizePx)
+      addView(child)
+    }
+
+  private fun createKeyboardButton(): View {
+    val circleSize = dp(context, 52f)
+    val idleBg =
+      GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(themeColors.surfaceContainerHigh)
+      }
+    val activeBg =
+      GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(themeColors.primary)
+      }
+    keyboardIdleBg = idleBg
+    keyboardActiveBg = activeBg
+
+    val container =
+      FrameLayout(context).apply {
+        tag = "keyboard_toggle_button"
+        contentDescription = context.getString(R.string.cd_keyboard_toggle)
+        layoutParams = FrameLayout.LayoutParams(circleSize, circleSize, Gravity.CENTER)
+        background = idleBg
+        isClickable = true
+        isFocusable = true
+        setOnClickListener {
+          it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+          toggleSoftKeyboard()
+        }
+      }
+
+    val iconSz = dp(context, 22f)
+    val iconView =
+      ImageView(context).apply {
+        layoutParams = FrameLayout.LayoutParams(iconSz, iconSz, Gravity.CENTER)
+        setImageDrawable(
+          IconDrawables.create(IconDrawables.Kind.KEYBOARD, themeColors.onSurfaceVariant, iconSz)
+        )
+      }
+    container.addView(iconView)
+    keyboardButtonBg = container
+    keyboardButtonIcon = iconView
+    return container
+  }
+
+  @SuppressLint("ClickableViewAccessibility")
+  private fun createCtrlButton(): View {
+    val circleSize = dp(context, 52f)
+    val idleBg =
+      GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(themeColors.surfaceContainerHigh)
+      }
+    val activeBg =
+      GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(themeColors.primary)
+      }
+    ctrlIdleBg = idleBg
+    ctrlActiveBg = activeBg
+
+    val label =
+      TextView(context).apply {
+        text = context.getString(R.string.label_ctrl)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        setTextColor(themeColors.onSurfaceVariant)
+        gravity = Gravity.CENTER
+        layoutParams = FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+      }
+
+    val container =
+      FrameLayout(context).apply {
+        tag = "ctrl_modifier_button"
+        contentDescription = context.getString(R.string.cd_ctrl_modifier)
+        layoutParams = FrameLayout.LayoutParams(circleSize, circleSize, Gravity.CENTER)
+        background = idleBg
+        addView(label)
+      }
+
+    container.setOnTouchListener { v, event ->
+      when (event.actionMasked) {
+        MotionEvent.ACTION_DOWN -> {
+          if (!ctrlHeld) {
+            ctrlHeld = true
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            updateCtrlVisual(true)
+            onSetCtrlHeld(true)
+          }
+          true
+        }
+        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+          if (ctrlHeld) {
+            ctrlHeld = false
+            updateCtrlVisual(false)
+            onSetCtrlHeld(false)
+          }
+          true
+        }
+        else -> true
+      }
+    }
+
+    ctrlButtonBg = container
+    ctrlButtonText = label
+    return container
   }
 
   @SuppressLint("ClickableViewAccessibility")
@@ -360,284 +562,5 @@ class MouseControlView(
       }
     }
     return container
-  }
-
-  /**
-   * Custom native Canvas trackpad:
-   * - Subtle static dot grid cached as a single FloatArray (drawPoints)
-   * - Brief 170ms tap flash (0% CPU/GPU when idle)
-   * - Border highlight when dragging
-   * - 60Hz paced mouse reporting active only while finger is touching, zero cursor jump
-   */
-  private class TrackpadView(
-    context: Context,
-    private val themeColors: ThemeColors,
-    private val onMouseMove: (dx: Int, dy: Int) -> Unit,
-    private val onSetLeftDrag: (down: Boolean) -> Unit,
-    private val onLeftClick: () -> Unit,
-  ) : View(context) {
-
-    private val cornerRadiusPx = dpF(context, 24f)
-    private val idleStrokePx = dpF(context, 1f)
-    private val dragStrokePx = dpF(context, 2.5f)
-    private val touchSlopPx = dpF(context, 6f)
-    private val flashRadiusPx = dpF(context, 54f)
-    private val density = context.resources.displayMetrics.density
-
-    private val bgPaint =
-      Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = themeColors.surfaceContainerLow
-        style = Paint.Style.FILL
-      }
-    private val borderPaint =
-      Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-      }
-    private val dotPaint =
-      Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = withAlpha(themeColors.onSurfaceVariant, 0.18f)
-        strokeWidth = dpF(context, 2.5f)
-        strokeCap = Paint.Cap.ROUND
-      }
-    private val flashPaint =
-      Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = themeColors.primary
-        style = Paint.Style.FILL
-      }
-
-    private val boundsRect = RectF()
-    private val clipPath = Path()
-    private var dotPoints = FloatArray(0)
-
-    private var isDragging = false
-    private var flashCenterX = 0f
-    private var flashCenterY = 0f
-    private var flashAlpha = 0f
-    private var flashAnimator: ValueAnimator? = null
-
-    private val handler = Handler(Looper.getMainLooper())
-    private var activePointerId = MotionEvent.INVALID_POINTER_ID
-    private var downX = 0f
-    private var downY = 0f
-    private var lastX = 0f
-    private var lastY = 0f
-    private var movedBeyondSlop = false
-    private var needReanchor = false
-    private var lastEventTime = 0L
-    private var smoothedAccel = 1f
-    private var accumDx = 0f
-    private var accumDy = 0f
-
-    private val flushTask =
-      object : Runnable {
-        override fun run() {
-          flushAccumulatedDelta()
-          handler.postDelayed(this, 12L)
-        }
-      }
-
-    private val longPressTask = Runnable {
-      if (!movedBeyondSlop && activePointerId != MotionEvent.INVALID_POINTER_ID) {
-        isDragging = true
-        needReanchor = true
-        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        onSetLeftDrag(true)
-        invalidate()
-      }
-    }
-
-    override fun onDetachedFromWindow() {
-      handler.removeCallbacks(flushTask)
-      handler.removeCallbacks(longPressTask)
-      flashAnimator?.cancel()
-      super.onDetachedFromWindow()
-    }
-
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-      super.onSizeChanged(w, h, oldw, oldh)
-      boundsRect.set(dragStrokePx * 0.5f, dragStrokePx * 0.5f, w - dragStrokePx * 0.5f, h - dragStrokePx * 0.5f)
-      clipPath.reset()
-      clipPath.addRoundRect(boundsRect, cornerRadiusPx, cornerRadiusPx, Path.Direction.CW)
-
-      val spacing = dpF(context, 24f)
-      val cols = (w / spacing).toInt().coerceAtLeast(1)
-      val rows = (h / spacing).toInt().coerceAtLeast(1)
-      val startX = (w - (cols - 1) * spacing) * 0.5f
-      val startY = (h - (rows - 1) * spacing) * 0.5f
-      val pts = FloatArray(cols * rows * 2)
-      var idx = 0
-      for (r in 0 until rows) {
-        val y = startY + r * spacing
-        for (c in 0 until cols) {
-          pts[idx++] = startX + c * spacing
-          pts[idx++] = y
-        }
-      }
-      dotPoints = pts
-    }
-
-    override fun onDraw(canvas: Canvas) {
-      canvas.drawRoundRect(boundsRect, cornerRadiusPx, cornerRadiusPx, bgPaint)
-
-      canvas.save()
-      canvas.clipPath(clipPath)
-      if (dotPoints.isNotEmpty()) {
-        canvas.drawPoints(dotPoints, dotPaint)
-      }
-      if (flashAlpha > 0.005f) {
-        flashPaint.alpha = (flashAlpha * 255f).toInt()
-        canvas.drawCircle(flashCenterX, flashCenterY, flashRadiusPx, flashPaint)
-      }
-      canvas.restore()
-
-      borderPaint.color = if (isDragging) themeColors.primary else themeColors.outlineVariant
-      borderPaint.strokeWidth = if (isDragging) dragStrokePx else idleStrokePx
-      canvas.drawRoundRect(boundsRect, cornerRadiusPx, cornerRadiusPx, borderPaint)
-    }
-
-    @SuppressLint("ClickableViewAccessibility")
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-      when (event.actionMasked) {
-        MotionEvent.ACTION_DOWN -> {
-          activePointerId = event.getPointerId(0)
-          downX = event.x
-          downY = event.y
-          lastX = downX
-          lastY = downY
-          lastEventTime = event.eventTime
-          movedBeyondSlop = false
-          needReanchor = false
-          isDragging = false
-          smoothedAccel = 1f
-          accumDx = 0f
-          accumDy = 0f
-
-          handler.removeCallbacks(flushTask)
-          handler.removeCallbacks(longPressTask)
-          handler.postDelayed(flushTask, 12L)
-          handler.postDelayed(longPressTask, 360L)
-          return true
-        }
-
-        MotionEvent.ACTION_MOVE -> {
-          val index = event.findPointerIndex(activePointerId)
-          if (index < 0) return true
-
-          val cx = event.getX(index)
-          val cy = event.getY(index)
-
-          if (needReanchor) {
-            needReanchor = false
-            lastX = cx
-            lastY = cy
-            lastEventTime = event.eventTime
-            smoothedAccel = 1f
-            return true
-          }
-
-          if (!movedBeyondSlop && !isDragging) {
-            if (hypot(cx - downX, cy - downY) > touchSlopPx) {
-              movedBeyondSlop = true
-              handler.removeCallbacks(longPressTask)
-              // Re-anchor so the distance used to break touch slop doesn't jump the cursor
-              lastX = cx
-              lastY = cy
-              lastEventTime = event.eventTime
-              smoothedAccel = 1f
-            }
-            return true
-          }
-
-          val rawDx = cx - lastX
-          val rawDy = cy - lastY
-          val dtMs = (event.eventTime - lastEventTime).coerceIn(4L, 50L).toFloat()
-          lastX = cx
-          lastY = cy
-          lastEventTime = event.eventTime
-
-          val dpX = rawDx / density
-          val dpY = rawDy / density
-          val distDp = hypot(dpX, dpY)
-          // Drop obvious single-frame outlier spikes from touch coalescing/palm settle
-          if (distDp > 80f) return true
-
-          // Velocity-based acceleration stays consistent regardless of event batching rate
-          val speedDpPerSec = (distDp / dtMs) * 1000f
-          val targetAccel =
-            (1.0f + (speedDpPerSec - 120f).coerceAtLeast(0f) * 0.0012f).coerceAtMost(2.0f)
-          smoothedAccel += (targetAccel - smoothedAccel) * 0.25f
-          val gain = 1.25f * smoothedAccel
-          accumDx += dpX * gain
-          accumDy += dpY * gain
-          return true
-        }
-
-        MotionEvent.ACTION_POINTER_UP -> {
-          val pointerIndex = event.actionIndex
-          val pointerId = event.getPointerId(pointerIndex)
-          if (pointerId == activePointerId) {
-            // Active finger lifted: end gesture cleanly without jumping to another finger
-            finishTouchGesture(isCancel = false)
-          }
-          return true
-        }
-
-        MotionEvent.ACTION_UP -> {
-          finishTouchGesture(isCancel = false)
-          return true
-        }
-
-        MotionEvent.ACTION_CANCEL -> {
-          finishTouchGesture(isCancel = true)
-          return true
-        }
-      }
-      return super.onTouchEvent(event)
-    }
-
-    private fun finishTouchGesture(isCancel: Boolean) {
-      if (activePointerId == MotionEvent.INVALID_POINTER_ID) return
-      activePointerId = MotionEvent.INVALID_POINTER_ID
-      handler.removeCallbacks(longPressTask)
-      handler.removeCallbacks(flushTask)
-      flushAccumulatedDelta()
-      accumDx = 0f
-      accumDy = 0f
-
-      if (isDragging) {
-        isDragging = false
-        onSetLeftDrag(false)
-        invalidate()
-      } else if (!isCancel && !movedBeyondSlop) {
-        triggerTapFlash(downX, downY)
-        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-        onLeftClick()
-      }
-    }
-
-    private fun flushAccumulatedDelta() {
-      val sx = accumDx.toInt().coerceIn(-127, 127)
-      val sy = accumDy.toInt().coerceIn(-127, 127)
-      if (sx != 0 || sy != 0) {
-        accumDx -= sx
-        accumDy -= sy
-        onMouseMove(sx, sy)
-      }
-    }
-
-    private fun triggerTapFlash(x: Float, y: Float) {
-      flashCenterX = x
-      flashCenterY = y
-      flashAnimator?.cancel()
-      flashAnimator =
-        ValueAnimator.ofFloat(0.28f, 0f).apply {
-          duration = 170L
-          addUpdateListener {
-            flashAlpha = it.animatedValue as Float
-            invalidate()
-          }
-          start()
-        }
-    }
   }
 }

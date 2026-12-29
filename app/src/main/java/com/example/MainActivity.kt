@@ -80,6 +80,9 @@ class MainActivity : Activity(), HidController.Listener {
         onSetRightButton = hidController::setRightButton,
         onRightClick = hidController::clickRight,
         onPlayPause = hidController::sendPlayPause,
+        onSetCtrlHeld = hidController::setCtrlHeld,
+        onSendText = hidController::sendText,
+        onSendKeyTap = hidController::sendKeyTap,
       ).apply { visibility = View.GONE }
 
     rootContainer.addView(connectView)
@@ -116,6 +119,9 @@ class MainActivity : Activity(), HidController.Listener {
   override fun onWindowFocusChanged(hasFocus: Boolean) {
     super.onWindowFocusChanged(hasFocus)
     if (!hasFocus && ::hidController.isInitialized) {
+      if (::mouseControlView.isInitialized) {
+        mouseControlView.resetTransientControls()
+      }
       hidController.releaseAllInputs()
     }
   }
@@ -227,6 +233,7 @@ class MainActivity : Activity(), HidController.Listener {
       mouseControlView.visibility = View.VISIBLE
       mouseControlView.setDeviceName(connected.deviceName)
     } else {
+      mouseControlView.resetTransientControls()
       mouseControlView.visibility = View.GONE
       connectView.visibility = View.VISIBLE
       connectView.render(

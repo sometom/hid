@@ -101,6 +101,7 @@ class HidController private constructor(private val appContext: Context) {
 
   @Volatile private var currentButtons = 0
   @Volatile private var currentConsumerMask = 0
+  @Volatile private var currentKeyboardModifiers = 0
 
   @Volatile
   var connectionState: HidConnectionState = HidConnectionState.Disconnected
@@ -271,6 +272,7 @@ class HidController private constructor(private val appContext: Context) {
     connectingTarget = null
     currentButtons = 0
     currentConsumerMask = 0
+    currentKeyboardModifiers = 0
 
     val proxy = hidDevice
     hidDevice = null
@@ -427,6 +429,44 @@ class HidController private constructor(private val appContext: Context) {
     }
   }
 
+  fun setCtrlHeld(down: Boolean) {
+    val updated =
+      if (down) currentKeyboardModifiers or HidDescriptors.MOD_LEFT_CTRL
+      else currentKeyboardModifiers and HidDescriptors.MOD_LEFT_CTRL.inv()
+    if (updated != currentKeyboardModifiers) {
+      currentKeyboardModifiers = updated
+      sendKeyboardReport(updated, 0)
+    }
+  }
+
+  fun sendText(text: String) {
+    for (ch in text) {
+      val stroke = HidKeymap.lookup(ch) ?: continue
+      sendKeyTap(stroke.usageId, stroke.shift)
+    }
+  }
+
+  fun sendKeyTap(usageId: Int, shift: Boolean = false) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+    if (connectedDevice == null || hidDevice == null || !hasConnectPermission()) return
+    hidExecutor.execute {
+      val heldMods = currentKeyboardModifiers
+      val downMods = if (shift) heldMods or HidDescriptors.MOD_LEFT_SHIFT else heldMods
+      sendKeyboardReport(downMods, usageId)
+      try {
+        Thread.sleep(KEY_HOLD_MS)
+      } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+      }
+      sendKeyboardReport(currentKeyboardModifiers, 0)
+      try {
+        Thread.sleep(KEY_GAP_MS)
+      } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+      }
+    }
+  }
+
   fun releaseAllInputs() {
     if (currentButtons != 0) {
       currentButtons = 0
@@ -435,6 +475,10 @@ class HidController private constructor(private val appContext: Context) {
     if (currentConsumerMask != 0) {
       currentConsumerMask = 0
       sendConsumerMask(0)
+    }
+    if (currentKeyboardModifiers != 0) {
+      currentKeyboardModifiers = 0
+      sendKeyboardReport(0, 0)
     }
   }
 
@@ -458,6 +502,18 @@ class HidController private constructor(private val appContext: Context) {
     val payload = HidDescriptors.consumerReport(mask)
     try {
       proxy.sendReport(host, HidDescriptors.REPORT_ID_CONSUMER, payload)
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun sendKeyboardReport(modifiers: Int, keycode: Int) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+    val host = connectedDevice ?: return
+    val proxy = hidDevice ?: return
+    if (!hasConnectPermission()) return
+    val payload = HidDescriptors.keyboardReport(modifiers, keycode)
+    try {
+      proxy.sendReport(host, HidDescriptors.REPORT_ID_KEYBOARD, payload)
     } catch (_: Exception) {
     }
   }
@@ -509,6 +565,7 @@ class HidController private constructor(private val appContext: Context) {
     proxyRequested = false
     currentButtons = 0
     currentConsumerMask = 0
+    currentKeyboardModifiers = 0
     isHidReady = false
     readiness = HidReadiness.STARTING
     readinessReason = null
@@ -595,9 +652,9 @@ class HidController private constructor(private val appContext: Context) {
     val sdp =
       BluetoothHidDeviceAppSdpSettings(
         "SimpleHID",
-        "Wireless Mouse & Media Remote",
+        "Wireless Mouse, Keyboard & Media Remote",
         "SimpleHID",
-        BluetoothHidDevice.SUBCLASS1_MOUSE,
+        BluetoothHidDevice.SUBCLASS1_COMBO,
         HidDescriptors.COMPOSITE_DESCRIPTOR,
       )
     try {
@@ -705,6 +762,7 @@ class HidController private constructor(private val appContext: Context) {
           when (id.toInt()) {
             HidDescriptors.REPORT_ID_MOUSE -> HidDescriptors.emptyMouseReport()
             HidDescriptors.REPORT_ID_CONSUMER -> HidDescriptors.consumerReport(0)
+            HidDescriptors.REPORT_ID_KEYBOARD -> HidDescriptors.emptyKeyboardReport()
             else -> byteArrayOf(0)
           }
         try {
@@ -727,6 +785,7 @@ class HidController private constructor(private val appContext: Context) {
     connectedDevice = device
     currentButtons = 0
     currentConsumerMask = 0
+    currentKeyboardModifiers = 0
 
     val name = safeDeviceName(device)
     prefs.edit().putString(KEY_LAST_USED_ADDRESS, device.address).apply()
@@ -750,6 +809,7 @@ class HidController private constructor(private val appContext: Context) {
     connectingTarget = null
     currentButtons = 0
     currentConsumerMask = 0
+    currentKeyboardModifiers = 0
     connectionState = HidConnectionState.Disconnected
     HidForegroundService.stop(appContext)
     notifyStateChanged()
@@ -767,6 +827,8 @@ class HidController private constructor(private val appContext: Context) {
     private const val READINESS_TIMEOUT_MS = 6_000L
     private const val CLICK_HOLD_MS = 28L
     private const val MEDIA_HOLD_MS = 45L
+    private const val KEY_HOLD_MS = 10L
+    private const val KEY_GAP_MS = 6L
 
     @Volatile private var instance: HidController? = null
 
