@@ -75,6 +75,14 @@ class HidLogicTest {
         keycode = 0x06,
       ),
     )
+    assertArrayEquals(
+      byteArrayOf(HidDescriptors.MOD_LEFT_CTRL.toByte(), 0, 0x2E.toByte(), 0, 0, 0, 0, 0),
+      HidDescriptors.keyboardReport(HidDescriptors.MOD_LEFT_CTRL, HidDescriptors.KEY_EQUAL),
+    )
+    assertArrayEquals(
+      byteArrayOf(HidDescriptors.MOD_LEFT_CTRL.toByte(), 0, 0x2D.toByte(), 0, 0, 0, 0, 0),
+      HidDescriptors.keyboardReport(HidDescriptors.MOD_LEFT_CTRL, HidDescriptors.KEY_MINUS),
+    )
   }
 
   @Test
@@ -111,26 +119,33 @@ class HidLogicTest {
 
   @Test
   fun `joystick returns zero velocity inside deadzone`() {
-    val out = JoystickMath.compute(rawDx = 6f, rawDy = 6f, maxRadius = 100f)
+    val out = JoystickMath.compute(rawDx = 5f, rawDy = 5f, maxRadius = 100f)
     assertFalse(out.pastDeadzone)
     assertEquals(0f, out.velocityX, 0.0001f)
     assertEquals(0f, out.velocityY, 0.0001f)
     assertEquals(0f, out.normalizedRadius, 0.0001f)
+
+    val justOutside = JoystickMath.compute(rawDx = 9f, rawDy = 0f, maxRadius = 100f)
+    assertTrue(justOutside.pastDeadzone)
+    assertTrue(justOutside.velocityX > 0f)
   }
 
   @Test
   fun `joystick clamps diagonals and ramps velocity monotonically`() {
+    val tiny = JoystickMath.compute(rawDx = 25f, rawDy = 0f, maxRadius = 100f)
     val gentle = JoystickMath.compute(rawDx = 35f, rawDy = 0f, maxRadius = 100f)
     val medium = JoystickMath.compute(rawDx = 65f, rawDy = 0f, maxRadius = 100f)
     val fullDiag = JoystickMath.compute(rawDx = 150f, rawDy = 150f, maxRadius = 100f)
 
+    assertTrue(tiny.pastDeadzone)
+    assertTrue(tiny.velocityX > 0f && tiny.velocityX < 10f)
     assertTrue(gentle.pastDeadzone)
-    assertTrue(gentle.velocityX > 0f)
+    assertTrue(gentle.velocityX > tiny.velocityX)
     assertTrue(medium.velocityX > gentle.velocityX)
     assertEquals(100f, hypot(fullDiag.knobOffsetX, fullDiag.knobOffsetY), 0.01f)
-    assertEquals(520f, JoystickMath.DEFAULT_MAX_SPEED_COUNTS_PER_SEC, 0.01f)
+    assertEquals(420f, JoystickMath.DEFAULT_MAX_SPEED_COUNTS_PER_SEC, 0.01f)
     assertEquals(
-      520f,
+      420f,
       hypot(fullDiag.velocityX, fullDiag.velocityY),
       0.1f,
     )

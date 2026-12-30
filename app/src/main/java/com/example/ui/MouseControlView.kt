@@ -34,7 +34,7 @@ class MouseControlView(
   private val onSetRightButton: (down: Boolean) -> Unit,
   private val onRightClick: () -> Unit,
   private val onPlayPause: () -> Unit,
-  private val onCtrlScroll: (wheelV: Int) -> Unit,
+  private val onCtrlZoom: (zoomIn: Boolean) -> Unit,
   onSendText: (String) -> Unit,
   onSendKeyTap: (usageId: Int, shift: Boolean) -> Unit,
 ) : LinearLayout(context) {
@@ -463,7 +463,7 @@ class MouseControlView(
 
     val emitScrollTick = {
       if (wheelV != 0 && wheelH == 0 && ctrlArmed) {
-        onCtrlScroll(wheelV)
+        onCtrlZoom(wheelV > 0)
         90L
       } else {
         onScroll(wheelV, wheelH)

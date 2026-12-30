@@ -80,7 +80,7 @@ class MainActivity : Activity(), HidController.Listener {
         onSetRightButton = hidController::setRightButton,
         onRightClick = hidController::clickRight,
         onPlayPause = hidController::sendPlayPause,
-        onCtrlScroll = hidController::sendCtrlScroll,
+        onCtrlZoom = hidController::sendCtrlZoom,
         onSendText = hidController::sendText,
         onSendKeyTap = hidController::sendKeyTap,
       ).apply { visibility = View.GONE }

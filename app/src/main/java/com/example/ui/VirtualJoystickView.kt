@@ -33,7 +33,7 @@ class VirtualJoystickView(
   private val cornerRadiusPx = dpF(context, 24f)
   private val idleStrokePx = dpF(context, 1f)
   private val dragStrokePx = dpF(context, 2.5f)
-  private val baseRadiusPx = dpF(context, 64f)
+  private val baseRadiusPx = dpF(context, 96f)
   private val knobRadiusPx = dpF(context, 26f)
   private val anchorMarginPx = baseRadiusPx + knobRadiusPx * 0.5f + dpF(context, 8f)
   private val flashRadiusPx = dpF(context, 54f)
@@ -225,7 +225,10 @@ class VirtualJoystickView(
       val idleFactor = 1f - stickAlpha
       reticlePaint.alpha = (0.22f * idleFactor * 255f).toInt()
       reticleCenterPaint.alpha = (0.24f * idleFactor * 255f).toInt()
-      canvas.drawCircle(centerX, centerY, baseRadiusPx * 0.85f, reticlePaint)
+      val reticleRadius = minOf(baseRadiusPx * 0.85f, minOf(centerX, centerY) - dpF(context, 12f))
+      if (reticleRadius > 0f) {
+        canvas.drawCircle(centerX, centerY, reticleRadius, reticlePaint)
+      }
       canvas.drawCircle(centerX, centerY, dpF(context, 4f), reticleCenterPaint)
     }
 

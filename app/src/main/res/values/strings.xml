@@ -35,5 +35,5 @@
     <string name="cd_joystick_surface">Virtual joystick for mouse cursor. Tap to left-click, hold to drag.</string>
     <string name="label_ctrl">Ctrl</string>
     <string name="cd_keyboard_toggle">Toggle phone keyboard</string>
-    <string name="cd_ctrl_modifier">Toggle Ctrl modifier for zoom with scroll up and down</string>
+    <string name="cd_ctrl_modifier">Toggle Ctrl modifier for zoom with plus and minus on up and down buttons</string>
 </resources>

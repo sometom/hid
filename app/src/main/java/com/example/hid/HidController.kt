@@ -427,18 +427,18 @@ class HidController private constructor(private val appContext: Context) {
     }
   }
 
-  fun sendCtrlScroll(wheelV: Int) {
-    if (wheelV == 0 || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+  fun sendCtrlZoom(zoomIn: Boolean) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
     if (connectedDevice == null || hidDevice == null || !hasConnectPermission()) return
+    val keycode = if (zoomIn) HidDescriptors.KEY_EQUAL else HidDescriptors.KEY_MINUS
     hidExecutor.execute {
       try {
-        sendKeyboardReport(HidDescriptors.MOD_LEFT_CTRL, 0)
-        sleepQuietly(CTRL_SCROLL_SETTLE_MS)
-        sendMouseReport(buttons = currentButtons, dx = 0, dy = 0, wheelV = wheelV, wheelH = 0)
-        sleepQuietly(CTRL_SCROLL_SETTLE_MS)
+        sendKeyboardReport(HidDescriptors.MOD_LEFT_CTRL, keycode)
+        sleepQuietly(KEY_HOLD_MS)
       } finally {
         sendKeyboardReport(0, 0)
       }
+      sleepQuietly(KEY_GAP_MS)
     }
   }
 
@@ -828,7 +828,6 @@ class HidController private constructor(private val appContext: Context) {
     private const val MEDIA_HOLD_MS = 45L
     private const val KEY_HOLD_MS = 10L
     private const val KEY_GAP_MS = 6L
-    private const val CTRL_SCROLL_SETTLE_MS = 25L
 
     @Volatile private var instance: HidController? = null
 

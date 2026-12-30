@@ -17,9 +17,9 @@ internal data class JoystickOutput(
  * to a clamped knob position and smooth cursor velocity (counts per second).
  */
 internal object JoystickMath {
-  const val DEFAULT_DEADZONE_FRACTION = 0.10f
-  const val DEFAULT_RESPONSE_EXPONENT = 1.8f
-  const val DEFAULT_MAX_SPEED_COUNTS_PER_SEC = 520f
+  const val DEFAULT_DEADZONE_FRACTION = 0.08f
+  const val DEFAULT_RESPONSE_EXPONENT = 2.6f
+  const val DEFAULT_MAX_SPEED_COUNTS_PER_SEC = 420f
 
   fun compute(
     rawDx: Float,

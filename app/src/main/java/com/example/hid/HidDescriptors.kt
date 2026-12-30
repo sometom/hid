@@ -25,6 +25,8 @@ object HidDescriptors {
   const val KEY_BACKSPACE: Int = 0x2A
   const val KEY_TAB: Int = 0x2B
   const val KEY_SPACE: Int = 0x2C
+  const val KEY_MINUS: Int = 0x2D
+  const val KEY_EQUAL: Int = 0x2E
 
   val COMPOSITE_DESCRIPTOR: ByteArray =
     byteArrayOf(
