@@ -32,8 +32,6 @@
     <string name="cd_scroll_right">Scroll right</string>
     <string name="cd_right_click_media">Right click, or double-tap for play or pause</string>
     <string name="cd_app_version">App version %1$s</string>
-    <string name="cd_joystick_surface">Virtual joystick for mouse cursor. Tap to left-click, hold to drag.</string>
-    <string name="label_ctrl">Ctrl</string>
+    <string name="cd_zone_pad_surface">3 by 3 directional touchpad for mouse cursor. Outer zones accelerate in 8 directions. Tap center to left-click, hold center to drag.</string>
     <string name="cd_keyboard_toggle">Toggle phone keyboard</string>
-    <string name="cd_ctrl_modifier">Toggle Ctrl modifier for zoom with plus and minus on up and down buttons</string>
 </resources>

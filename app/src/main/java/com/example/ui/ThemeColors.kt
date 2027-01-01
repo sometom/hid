@@ -29,6 +29,7 @@ data class ThemeColors(
   val errorContainer: Int,
   val onErrorContainer: Int,
   val statusConnected: Int,
+  val zoneColors: List<Int>,
 ) {
   companion object {
     fun resolve(context: Context): ThemeColors {
@@ -55,6 +56,7 @@ data class ThemeColors(
             errorContainer = 0xFF93000A.toInt(),
             onErrorContainer = 0xFFFFDAD6.toInt(),
             statusConnected = 0xFF4ADE80.toInt(),
+            zoneColors = DARK_ZONE_COLORS,
           )
         } else {
           ThemeColors(
@@ -74,6 +76,7 @@ data class ThemeColors(
             errorContainer = 0xFFFFDAD6.toInt(),
             onErrorContainer = 0xFF410002.toInt(),
             statusConnected = 0xFF16A34A.toInt(),
+            zoneColors = LIGHT_ZONE_COLORS,
           )
         }
       }
@@ -96,6 +99,7 @@ data class ThemeColors(
           errorContainer = 0xFF93000A.toInt(),
           onErrorContainer = 0xFFFFDAD6.toInt(),
           statusConnected = 0xFF4ADE80.toInt(),
+          zoneColors = DARK_ZONE_COLORS,
         )
       } else {
         ThemeColors(
@@ -115,9 +119,37 @@ data class ThemeColors(
           errorContainer = 0xFFFFDAD6.toInt(),
           onErrorContainer = 0xFF410002.toInt(),
           statusConnected = 0xFF16A34A.toInt(),
+          zoneColors = LIGHT_ZONE_COLORS,
         )
       }
     }
+
+    // Row-major 3x3 soft muted distinct tints (NW, N, NE, W, CENTER, E, SW, S, SE)
+    private val LIGHT_ZONE_COLORS =
+      listOf(
+        0xFFF6E2D5.toInt(), // NW: Muted Apricot
+        0xFFF5D8DC.toInt(), // N:  Soft Coral
+        0xFFE8DCF3.toInt(), // NE: Dusty Lavender
+        0xFFF5EED2.toInt(), // W:  Soft Amber
+        0xFFE3E8EC.toInt(), // C:  Calm Neutral Slate
+        0xFFDCE1F5.toInt(), // E:  Muted Periwinkle
+        0xFFDCEFE2.toInt(), // SW: Soft Sage
+        0xFFD4ECEC.toInt(), // S:  Calm Teal
+        0xFFD6E6F4.toInt(), // SE: Dusty Sky
+      )
+
+    private val DARK_ZONE_COLORS =
+      listOf(
+        0xFF3A2D26.toInt(), // NW: Muted Apricot
+        0xFF3C292F.toInt(), // N:  Soft Coral
+        0xFF312A3E.toInt(), // NE: Dusty Lavender
+        0xFF383424.toInt(), // W:  Soft Amber
+        0xFF232B30.toInt(), // C:  Calm Neutral Slate
+        0xFF272E42.toInt(), // E:  Muted Periwinkle
+        0xFF24352B.toInt(), // SW: Soft Sage
+        0xFF213436.toInt(), // S:  Calm Teal
+        0xFF243140.toInt(), // SE: Dusty Sky
+      )
   }
 }
 

@@ -6,7 +6,8 @@ import com.example.hid.HidKeyStroke
 import com.example.hid.HidKeymap
 import com.example.hid.PairedHostDevice
 import com.example.hid.sortPairedDevices
-import com.example.ui.JoystickMath
+import com.example.ui.ZoneCell
+import com.example.ui.ZonePadMath
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -75,14 +76,6 @@ class HidLogicTest {
         keycode = 0x06,
       ),
     )
-    assertArrayEquals(
-      byteArrayOf(HidDescriptors.MOD_LEFT_CTRL.toByte(), 0, 0x2E.toByte(), 0, 0, 0, 0, 0),
-      HidDescriptors.keyboardReport(HidDescriptors.MOD_LEFT_CTRL, HidDescriptors.KEY_EQUAL),
-    )
-    assertArrayEquals(
-      byteArrayOf(HidDescriptors.MOD_LEFT_CTRL.toByte(), 0, 0x2D.toByte(), 0, 0, 0, 0, 0),
-      HidDescriptors.keyboardReport(HidDescriptors.MOD_LEFT_CTRL, HidDescriptors.KEY_MINUS),
-    )
   }
 
   @Test
@@ -118,43 +111,49 @@ class HidLogicTest {
   }
 
   @Test
-  fun `joystick returns zero velocity inside deadzone`() {
-    val out = JoystickMath.compute(rawDx = 5f, rawDy = 5f, maxRadius = 100f)
-    assertFalse(out.pastDeadzone)
-    assertEquals(0f, out.velocityX, 0.0001f)
-    assertEquals(0f, out.velocityY, 0.0001f)
-    assertEquals(0f, out.normalizedRadius, 0.0001f)
+  fun `zone pad maps all 9 zones and clamps out of bounds coordinates`() {
+    assertEquals(ZoneCell(0, 0), ZonePadMath.cellAt(10f, 10f, 300f, 300f))
+    assertEquals(ZoneCell(1, 0), ZonePadMath.cellAt(150f, 10f, 300f, 300f))
+    assertEquals(ZoneCell(2, 0), ZonePadMath.cellAt(290f, 10f, 300f, 300f))
+    assertEquals(ZoneCell(0, 1), ZonePadMath.cellAt(10f, 150f, 300f, 300f))
+    assertEquals(ZoneCell(1, 1), ZonePadMath.cellAt(150f, 150f, 300f, 300f))
+    assertEquals(ZoneCell(2, 1), ZonePadMath.cellAt(290f, 150f, 300f, 300f))
+    assertEquals(ZoneCell(0, 2), ZonePadMath.cellAt(10f, 290f, 300f, 300f))
+    assertEquals(ZoneCell(1, 2), ZonePadMath.cellAt(150f, 290f, 300f, 300f))
+    assertEquals(ZoneCell(2, 2), ZonePadMath.cellAt(290f, 290f, 300f, 300f))
 
-    val justOutside = JoystickMath.compute(rawDx = 9f, rawDy = 0f, maxRadius = 100f)
-    assertTrue(justOutside.pastDeadzone)
-    assertTrue(justOutside.velocityX > 0f)
+    assertEquals(ZoneCell(0, 0), ZonePadMath.cellAt(-50f, -20f, 300f, 300f))
+    assertEquals(ZoneCell(2, 2), ZonePadMath.cellAt(500f, 400f, 300f, 300f))
+    assertEquals(ZoneCell(1, 1), ZonePadMath.cellAt(50f, 50f, 0f, 0f))
   }
 
   @Test
-  fun `joystick clamps diagonals and ramps velocity monotonically`() {
-    val tiny = JoystickMath.compute(rawDx = 25f, rawDy = 0f, maxRadius = 100f)
-    val gentle = JoystickMath.compute(rawDx = 35f, rawDy = 0f, maxRadius = 100f)
-    val medium = JoystickMath.compute(rawDx = 65f, rawDy = 0f, maxRadius = 100f)
-    val fullDiag = JoystickMath.compute(rawDx = 150f, rawDy = 150f, maxRadius = 100f)
+  fun `zone pad center returns zero velocity and diagonals match cardinal speed`() {
+    val center = ZonePadMath.compute(150f, 150f, 300f, 300f, holdDurationSec = 1.0f)
+    assertTrue(center.cell.isCenter)
+    assertEquals(0f, center.velocityX, 0.0001f)
+    assertEquals(0f, center.velocityY, 0.0001f)
+    assertEquals(0f, center.speedCountsPerSec, 0.0001f)
 
-    assertTrue(tiny.pastDeadzone)
-    assertTrue(tiny.velocityX > 0f && tiny.velocityX < 10f)
-    assertTrue(gentle.pastDeadzone)
-    assertTrue(gentle.velocityX > tiny.velocityX)
-    assertTrue(medium.velocityX > gentle.velocityX)
-    assertEquals(100f, hypot(fullDiag.knobOffsetX, fullDiag.knobOffsetY), 0.01f)
-    assertEquals(420f, JoystickMath.DEFAULT_MAX_SPEED_COUNTS_PER_SEC, 0.01f)
-    assertEquals(
-      420f,
-      hypot(fullDiag.velocityX, fullDiag.velocityY),
-      0.1f,
-    )
+    val east = ZonePadMath.compute(250f, 150f, 300f, 300f, holdDurationSec = 0.5f)
+    val northEast = ZonePadMath.compute(250f, 50f, 300f, 300f, holdDurationSec = 0.5f)
+    assertEquals(east.speedCountsPerSec, hypot(northEast.velocityX, northEast.velocityY), 0.01f)
+    assertTrue(northEast.velocityX > 0f && northEast.velocityY < 0f)
   }
 
   @Test
-  fun `joystick clamps floating anchor inside surface bounds`() {
-    assertEquals(64f, JoystickMath.clampAnchor(touchCoord = 10f, minMargin = 64f, surfaceSize = 400f), 0.01f)
-    assertEquals(336f, JoystickMath.clampAnchor(touchCoord = 395f, minMargin = 64f, surfaceSize = 400f), 0.01f)
-    assertEquals(200f, JoystickMath.clampAnchor(touchCoord = 200f, minMargin = 64f, surfaceSize = 400f), 0.01f)
+  fun `zone pad accelerates smoothly from start speed to capped max speed`() {
+    val start = ZonePadMath.speedForHoldDuration(0f)
+    val early = ZonePadMath.speedForHoldDuration(0.3f)
+    val mid = ZonePadMath.speedForHoldDuration(0.6f)
+    val capped = ZonePadMath.speedForHoldDuration(1.1f)
+    val longHold = ZonePadMath.speedForHoldDuration(5.0f)
+
+    assertEquals(ZonePadMath.INITIAL_SPEED_COUNTS_PER_SEC, start, 0.01f)
+    assertTrue(early > start)
+    assertTrue(mid > early)
+    assertTrue(capped > mid)
+    assertEquals(ZonePadMath.MAX_SPEED_COUNTS_PER_SEC, capped, 0.01f)
+    assertEquals(ZonePadMath.MAX_SPEED_COUNTS_PER_SEC, longHold, 0.01f)
   }
 }

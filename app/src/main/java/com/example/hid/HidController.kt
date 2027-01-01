@@ -427,21 +427,6 @@ class HidController private constructor(private val appContext: Context) {
     }
   }
 
-  fun sendCtrlZoom(zoomIn: Boolean) {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
-    if (connectedDevice == null || hidDevice == null || !hasConnectPermission()) return
-    val keycode = if (zoomIn) HidDescriptors.KEY_EQUAL else HidDescriptors.KEY_MINUS
-    hidExecutor.execute {
-      try {
-        sendKeyboardReport(HidDescriptors.MOD_LEFT_CTRL, keycode)
-        sleepQuietly(KEY_HOLD_MS)
-      } finally {
-        sendKeyboardReport(0, 0)
-      }
-      sleepQuietly(KEY_GAP_MS)
-    }
-  }
-
   fun sendText(text: String) {
     for (ch in text) {
       val stroke = HidKeymap.lookup(ch) ?: continue

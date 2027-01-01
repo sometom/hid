@@ -34,13 +34,12 @@ class MouseControlView(
   private val onSetRightButton: (down: Boolean) -> Unit,
   private val onRightClick: () -> Unit,
   private val onPlayPause: () -> Unit,
-  private val onCtrlZoom: (zoomIn: Boolean) -> Unit,
   onSendText: (String) -> Unit,
   onSendKeyTap: (usageId: Int, shift: Boolean) -> Unit,
 ) : LinearLayout(context) {
 
   private val deviceNameView: TextView
-  private val joystickView: VirtualJoystickView
+  private val zonePadView: ZonePadView
   private val keyboardInputView: HidKeyboardInputView
   private var keyboardButtonBg: FrameLayout? = null
   private var keyboardButtonIcon: ImageView? = null
@@ -51,11 +50,6 @@ class MouseControlView(
   private var wasImeVisibleByLayout = false
   private val imeThresholdPx = dp(context, 150f)
   private val visibleFrameRect = Rect()
-  private var ctrlButtonBg: FrameLayout? = null
-  private var ctrlButtonText: TextView? = null
-  private var ctrlIdleBg: GradientDrawable? = null
-  private var ctrlActiveBg: GradientDrawable? = null
-  private var ctrlArmed = false
 
   private val globalLayoutListener =
     ViewTreeObserver.OnGlobalLayoutListener {
@@ -143,19 +137,19 @@ class MouseControlView(
     statusBar.addView(deviceNameView)
     addView(statusBar)
 
-    // Upper half: clean, text-free floating virtual thumbstick area
-    joystickView =
-      VirtualJoystickView(context, themeColors, onMouseMove, onSetLeftDrag, onLeftClick).apply {
-        tag = "joystick_surface"
+    // Upper half: seamless 3x3 colored directional zone touchpad
+    zonePadView =
+      ZonePadView(context, themeColors, onMouseMove, onSetLeftDrag, onLeftClick).apply {
+        tag = "zone_pad_surface"
         layoutParams =
           LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply {
             topMargin = dp(context, 6f)
             bottomMargin = dp(context, 14f)
           }
       }
-    addView(joystickView)
+    addView(zonePadView)
 
-    // Lower half: compact 3x3 thumb pad (5 primary buttons + Keyboard & Ctrl corners)
+    // Lower half: compact 3x3 thumb pad (5 primary buttons + Keyboard corner)
     addView(buildThumbPad())
 
     // Minimal invisible IME bridge for direct phone-keyboard typing over Bluetooth HID
@@ -177,10 +171,6 @@ class MouseControlView(
   }
 
   fun resetTransientControls() {
-    if (ctrlArmed) {
-      ctrlArmed = false
-      updateCtrlVisual(false)
-    }
     hideSoftKeyboard()
   }
 
@@ -226,11 +216,6 @@ class MouseControlView(
     keyboardButtonIcon?.setImageDrawable(
       IconDrawables.create(IconDrawables.Kind.KEYBOARD, iconColor, iconSz)
     )
-  }
-
-  private fun updateCtrlVisual(active: Boolean) {
-    ctrlButtonBg?.background = if (active) ctrlActiveBg else ctrlIdleBg
-    ctrlButtonText?.setTextColor(if (active) themeColors.onPrimary else themeColors.onSurfaceVariant)
   }
 
   private fun buildThumbPad(): LinearLayout {
@@ -303,7 +288,7 @@ class MouseControlView(
     )
     pad.addView(middleRow)
 
-    // Bottom row: 52dp Keyboard circle (lower-left), Scroll Down, 52dp Ctrl circle (lower-right)
+    // Bottom row: 52dp Keyboard circle (lower-left), Scroll Down, empty symmetrical slot
     val bottomRow =
       LinearLayout(context).apply {
         orientation = HORIZONTAL
@@ -331,7 +316,9 @@ class MouseControlView(
     )
 
     bottomRow.addView(
-      createCornerSlot(btnSize, createCtrlButton())
+      View(context).apply {
+        layoutParams = LayoutParams(btnSize, btnSize)
+      }
     )
     pad.addView(bottomRow)
 
@@ -387,52 +374,6 @@ class MouseControlView(
     return container
   }
 
-  private fun createCtrlButton(): View {
-    val circleSize = dp(context, 52f)
-    val idleBg =
-      GradientDrawable().apply {
-        shape = GradientDrawable.OVAL
-        setColor(themeColors.surfaceContainerHigh)
-      }
-    val activeBg =
-      GradientDrawable().apply {
-        shape = GradientDrawable.OVAL
-        setColor(themeColors.primary)
-      }
-    ctrlIdleBg = idleBg
-    ctrlActiveBg = activeBg
-
-    val label =
-      TextView(context).apply {
-        text = context.getString(R.string.label_ctrl)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        setTextColor(themeColors.onSurfaceVariant)
-        gravity = Gravity.CENTER
-        layoutParams = FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
-      }
-
-    val container =
-      FrameLayout(context).apply {
-        tag = "ctrl_modifier_button"
-        contentDescription = context.getString(R.string.cd_ctrl_modifier)
-        layoutParams = FrameLayout.LayoutParams(circleSize, circleSize, Gravity.CENTER)
-        background = idleBg
-        isClickable = true
-        isFocusable = true
-        addView(label)
-        setOnClickListener {
-          ctrlArmed = !ctrlArmed
-          it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-          updateCtrlVisual(ctrlArmed)
-        }
-      }
-
-    ctrlButtonBg = container
-    ctrlButtonText = label
-    return container
-  }
-
   @SuppressLint("ClickableViewAccessibility")
   private fun createScrollButton(
     iconKind: IconDrawables.Kind,
@@ -461,22 +402,12 @@ class MouseControlView(
       }
     container.addView(iconView)
 
-    val emitScrollTick = {
-      if (wheelV != 0 && wheelH == 0 && ctrlArmed) {
-        onCtrlZoom(wheelV > 0)
-        90L
-      } else {
-        onScroll(wheelV, wheelH)
-        65L
-      }
-    }
-
     val handler = Handler(Looper.getMainLooper())
     val repeatTask =
       object : Runnable {
         override fun run() {
-          val nextDelay = emitScrollTick()
-          handler.postDelayed(this, nextDelay)
+          onScroll(wheelV, wheelH)
+          handler.postDelayed(this, 65L)
         }
       }
 
@@ -488,7 +419,7 @@ class MouseControlView(
             IconDrawables.create(iconKind, themeColors.onPrimaryContainer, iconSz)
           )
           v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-          emitScrollTick()
+          onScroll(wheelV, wheelH)
           handler.removeCallbacks(repeatTask)
           handler.postDelayed(repeatTask, 300L)
           true
